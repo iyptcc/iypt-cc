@@ -1,8 +1,11 @@
 from functools import partial
 
 from django import forms
+from django.contrib import messages
 from django.contrib.admin.utils import NestedObjects
 from django.contrib.auth.decorators import login_required, permission_required
+from django.core import signing
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render, reverse
@@ -35,6 +38,43 @@ from .utils import (
     plan_cost,
     plan_from_db,
 )
+
+
+def import_plan(source, target):
+    """(source pool entry, pending application in target or None, new experience)
+    for every approved juror of source that the import brings into target.
+
+    Judging in source raises the level to at least low, chairing to high; levels
+    are never lowered. Non-voting does not count, and a pending application of
+    someone who only sat as non-voting is left for the jury committee."""
+    earned, nonvoting = {}, set()
+    for js in JurorSession.objects.filter(
+        juror__attendee__tournament=source, fight__round__tournament=source
+    ).select_related("juror__attendee", "role"):
+        person = js.juror.attendee.active_user_id
+        if js.role.type == JurorRole.CHAIR:
+            earned[person] = Juror.EXPERIENCE_HIGH
+        elif js.role.type == JurorRole.JUROR:
+            earned.setdefault(person, Juror.EXPERIENCE_LOW)
+        elif js.role.type == JurorRole.NONVOTING:
+            nonvoting.add(person)
+
+    current = {pj.person_id: pj for pj in target.possiblejuror_set.all()}
+    plan = []
+    for pj in source.possiblejuror_set.filter(approved_at__isnull=False).select_related(
+        "person__user"
+    ):
+        pending = current.get(pj.person_id)
+        nonvoting_only = pj.person_id in nonvoting and pj.person_id not in earned
+        if pending and (pending.approved_at or nonvoting_only):
+            continue
+        level = max(pj.experience, earned.get(pj.person_id, Juror.EXPERIENCE_NEW))
+        plan.append((pj, pending, level))
+    return plan
+
+
+IMPORT_PLAN_SALT = "jury.possiblejuror-import"
+
 
 # @method_decorator(permission_required('plan.view_all_persons'), name='__call__')
 
@@ -150,31 +190,44 @@ class PossibleJurorPreview(ListPreview):
 
         if "_import" in request.POST:
 
+            # the import approves jurors, like accepting an application
+            if not request.user.has_perm("registration.accept_juror"):
+                raise PermissionDenied
+
+            if not form.cleaned_data["tournament"]:
+                form.add_error("tournament", "Choose the tournament to import from.")
+                self.preview_template = self.form_template
+                return
+
             context["action"] = "_import"
 
             self.preview_template = "jury/possiblejurors_preview.html"
 
+            target = request.user.profile.tournament
+            plan = import_plan(form.cleaned_data["tournament"], target)
+            # the confirmation may only do what this preview shows, in this tournament
+            context["plan"] = signing.dumps(
+                {"target": target.id, "persons": [pj.person_id for pj, _, _ in plan]},
+                salt=IMPORT_PLAN_SALT,
+            )
+
             persons = []
 
-            trn = form.cleaned_data["tournament"]
+            for pj, pending, level in plan:
+                # a pending application shows its own level and approval state
+                shown = pending or pj
+                person = {
+                    "full_name": "%s %s"
+                    % (pj.person.user.first_name, pj.person.user.last_name),
+                    "obj": shown,
+                    "new_roles": [],
+                    "experience": shown.experience,
+                    "approves_application": pending is not None,
+                }
+                if level != shown.experience:
+                    person["new_experience"] = level
 
-            currpossible = (
-                request.user.profile.tournament.possiblejuror_set.all().values_list(
-                    "person__id", flat=True
-                )
-            )
-            for pj in trn.possiblejuror_set.all():
-
-                if pj.person.id not in currpossible:
-                    person = {
-                        "full_name": "%s %s"
-                        % (pj.person.user.first_name, pj.person.user.last_name),
-                        "obj": pj,
-                        "new_roles": [],
-                        "experience": pj.experience,
-                    }
-
-                    persons.append(person)
+                persons.append(person)
 
             context["persons"] = persons
 
@@ -281,20 +334,47 @@ class PossibleJurorPreview(ListPreview):
 
         elif request.POST["action"] == "_import":
 
-            print("do action")
+            if not request.user.has_perm("registration.accept_juror"):
+                raise PermissionDenied
 
-            trn = cleaned_data["tournament"]
-            currpossible = (
-                request.user.profile.tournament.possiblejuror_set.all().values_list(
-                    "person__id", flat=True
+            target = request.user.profile.tournament
+
+            try:
+                previewed = signing.loads(
+                    request.POST.get("plan", ""), salt=IMPORT_PLAN_SALT
                 )
-            )
+            except signing.BadSignature:
+                previewed = None
+            # e.g. the active tournament was switched in another tab since the preview
+            if not previewed or previewed["target"] != target.id:
+                messages.error(
+                    request,
+                    "The preview no longer matches the active tournament, so nothing "
+                    "was imported. Please import again.",
+                )
+                return redirect("jury:possiblejurors")
+            previewed = set(previewed["persons"])
 
-            for pj in trn.possiblejuror_set.all():
-                if pj.person.id not in currpossible:
-                    pj.pk = None
-                    pj.tournament = self.request.user.profile.tournament
-                    pj.approved_by = self.request.user.profile
+            with transaction.atomic():
+                for pj, pending, level in import_plan(
+                    cleaned_data["tournament"], target
+                ):
+                    if pj.person_id not in previewed:
+                        continue  # became eligible after the preview
+                    if pending:
+                        # someone may have decided the application since the preview
+                        pending = (
+                            PossibleJuror.objects.select_for_update()
+                            .filter(pk=pending.pk, approved_at__isnull=True)
+                            .first()
+                        )
+                        if pending is None:
+                            continue
+                    # a pending application is overwritten with the pool data
+                    pj.pk = pending.pk if pending else None
+                    pj.tournament = target
+                    pj.experience = level
+                    pj.approved_by = request.user.profile
                     pj.approved_at = timezone.now()
                     pj.save()
 

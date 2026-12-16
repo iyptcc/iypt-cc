@@ -873,6 +873,7 @@ class ApplyPossibleJurorPreview(FormPreview):
 
         return {
             "available": available,
+            "tournament": self.tournament,
             "form": form,
             "stage_field": self.unused_name("stage"),
             "state": self.state,
@@ -914,8 +915,11 @@ class ApplyPossibleJurorPreview(FormPreview):
                 available = False
 
         if available:
+            # new applicants start without experience unless the form asks for it
             pj = PossibleJuror.objects.get_or_create(
-                person=request.user.profile, tournament=self.tournament
+                person=request.user.profile,
+                tournament=self.tournament,
+                defaults={"experience": Juror.EXPERIENCE_NEW},
             )[0]
 
             pj.approved_at = None

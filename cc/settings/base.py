@@ -14,6 +14,8 @@ import json
 import os
 import sys
 
+from django.core.exceptions import ImproperlyConfigured
+
 # Build paths inside the project like this: os.path.join(BASE_DIR, ...)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # sys.path.insert(0, os.path.join(BASE_DIR, 'apps'))
@@ -29,6 +31,12 @@ else:
     try:
         from .secret_key import SECRET_KEY  # noqa: F401,F403
     except ImportError:
+        # the containers on the server must never run on the public key below
+        if "IN_DOCKER" in os.environ:
+            raise ImproperlyConfigured(
+                "SECRET_KEY missing: set it or add cc/settings/secret_key.py"
+            )
+        # public, only for local development, tests and the image build
         SECRET_KEY = "_e*f3!62w0%@2(rh#929yuk9^yi10618kp4nzriazy^&axaj_9"
 
 # SECURITY WARNING: don't run with debug turned on in production!

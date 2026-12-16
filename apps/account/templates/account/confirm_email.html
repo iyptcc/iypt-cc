@@ -1,0 +1,24 @@
+{% extends "dashboard/base-layout.html" %}
+{% load i18n %}
+
+    {% block page_title %}E-mail Address{% endblock %}
+
+    {% block page_content %}
+        <div class="row">
+            <div class="col-md-6">
+                <div class="box box-primary">
+                    <div class="box-header with-border">
+                        <h3 class="box-title">Confirm your new e-mail address</h3>
+                    </div>
+                    <div class="box-body">
+                        <p>Change the e-mail address of your account <strong>{{ user.username }}</strong> to <strong>{{ email }}</strong>?</p>
+                        <form method="post">
+                            {% csrf_token %}
+                            <input class="btn btn-primary btn-flat" type="submit" value="{% trans 'Confirm' %}">
+                            <a class="btn btn-default btn-flat" href="{% url 'account:profile' %}">{% trans 'Cancel' %}</a>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    {% endblock %}

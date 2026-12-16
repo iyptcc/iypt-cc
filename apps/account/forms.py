@@ -1,4 +1,6 @@
 from django import forms
+from django.contrib.auth.base_user import BaseUserManager
+from django.contrib.auth.hashers import check_password
 from django.core.files.images import get_image_dimensions
 
 from apps.bank.models import Account
@@ -33,6 +35,41 @@ class SkinForm(forms.ModelForm):
     class Meta:
         model = Attendee
         fields = ["ui_skin"]
+
+
+class EmailChangeForm(forms.Form):
+
+    email = forms.EmailField(
+        max_length=254,  # the length of User.email
+        label="New e-mail address",
+        help_text="We send a confirmation link to the new address. It changes once you open the link and confirm.",
+    )
+    password = forms.CharField(
+        widget=forms.PasswordInput, label="Current password", strip=False
+    )
+
+    def __init__(self, user, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.user = user
+
+    def clean_email(self):
+        email = self.cleaned_data["email"]
+        # non-ASCII domains can be mailed to a different domain than the one shown
+        if not email.isascii():
+            raise forms.ValidationError(
+                "Please enter the address with plain (ASCII) characters only."
+            )
+        normalize = BaseUserManager.normalize_email  # domains are case-insensitive
+        if normalize(email) == normalize(self.user.email or ""):
+            raise forms.ValidationError("This is already your address.")
+        return email
+
+    def clean_password(self):
+        # someone at an unlocked computer has the session, not the password;
+        # no setter: user.check_password would rehash and end the session
+        if not check_password(self.cleaned_data["password"], self.user.password):
+            raise forms.ValidationError("The password is not correct.")
+        return self.cleaned_data["password"]
 
 
 class ProfileForm(forms.Form):

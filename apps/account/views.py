@@ -1,9 +1,15 @@
+import logging
+import smtplib
+
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core import signing
+from django.core.mail import send_mail
 from django.db.models import Q
 from django.http import Http404, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render, reverse
+from django.utils.crypto import salted_hmac
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.generic import ListView, UpdateView
@@ -24,6 +30,7 @@ from apps.printer.utils import _get_next_pdfname
 from ..plan.models import Round
 from .forms import (
     AccountAddressForm,
+    EmailChangeForm,
     ProfileForm,
     SkinForm,
     TournamentForm,
@@ -192,6 +199,7 @@ class ProfileView(View):
             context={
                 "form": form,
                 "upform": upform,
+                "emailform": EmailChangeForm(request.user),
                 "chars": form.allowed_chars(),
                 "name": name,
                 "cap": not cap,
@@ -199,6 +207,8 @@ class ProfileView(View):
         )
 
     def post(self, request):
+
+        emailform = EmailChangeForm(request.user)
 
         if "_settings" in request.POST:
             form = ProfileForm(request.user.profile, request.POST, request.FILES)
@@ -225,14 +235,125 @@ class ProfileView(View):
 
                 return redirect("account:profile")
 
+        elif "_email" in request.POST:
+            form = ProfileForm(request.user.profile)
+            upform = UserPropertyForm(request.user.profile)
+            emailform = EmailChangeForm(request.user, request.POST)
+
+            if emailform.is_valid():
+                email = emailform.cleaned_data["email"]
+                token = signing.dumps(
+                    {
+                        "user": request.user.pk,
+                        "email": email,
+                        "old": _email_digest(request.user.email),
+                    },
+                    salt=EMAIL_CHANGE_SALT,
+                )
+                # https like the password reset mail: behind the proxy the request is http
+                link = "https://%s%s" % (
+                    request.get_host(),
+                    reverse("account:confirm_email", args=[token]),
+                )
+                try:
+                    send_mail(
+                        "Confirm your new e-mail address for the IYPT CC",
+                        # nothing about the account: the address may be mistyped
+                        "Please open this link to use this e-mail address for your "
+                        "IYPT CC account:\n\n%s\n\nThe link is valid for two days. "
+                        "If you did not ask for this, ignore this e-mail." % link,
+                        settings.EMAIL_FROM,
+                        [email],
+                    )
+                except (smtplib.SMTPRecipientsRefused, ValueError):
+                    # ValueError: an address the mail system cannot encode
+                    messages.error(
+                        request,
+                        "The confirmation link could not be sent to %s, so your address "
+                        "is unchanged. Please check the address." % email,
+                    )
+                    return redirect("account:profile")
+                except OSError:  # also every other smtplib error
+                    messages.error(
+                        request,
+                        "The mail server did not respond, so no confirmation link was sent "
+                        "and your address is unchanged. Please try again later.",
+                    )
+                    return redirect("account:profile")
+                messages.info(
+                    request,
+                    "We sent a confirmation link to %s. Your address changes once you open "
+                    "it and confirm." % email,
+                )
+                return redirect("account:profile")
+
         else:
             return redirect("account:profile")
 
         return render(
             request,
             "account/profile.html",
-            context={"form": form, "upform": upform, "chars": form.allowed_chars()},
+            context={
+                "form": form,
+                "upform": upform,
+                "emailform": emailform,
+                "chars": form.allowed_chars(),
+            },
         )
+
+
+EMAIL_CHANGE_SALT = "account.email-change"
+
+
+def _email_digest(email):
+    # the link only needs to know whether the address changed, not the address itself
+    return salted_hmac(EMAIL_CHANGE_SALT, email).hexdigest()[:16]
+
+
+@login_required
+def confirm_email(request, token):
+    try:
+        data = signing.loads(token, salt=EMAIL_CHANGE_SALT, max_age=2 * 24 * 3600)
+    except signing.BadSignature:  # also raised when the link has expired
+        messages.error(request, "This confirmation link is invalid or has expired.")
+        return redirect("account:profile")
+
+    if data["user"] != request.user.pk:
+        messages.error(request, "This confirmation link belongs to another account.")
+        return redirect("account:profile")
+
+    # a link dies as soon as the address changes, also by an admin
+    if data["old"] != _email_digest(request.user.email):
+        messages.error(request, "This confirmation link is no longer valid.")
+        return redirect("account:profile")
+
+    # opening the link only asks: a page that sends the owner here must not change anything
+    if request.method != "POST":
+        return render(request, "account/confirm_email.html", {"email": data["email"]})
+
+    old = request.user.email
+    request.user.email = data["email"]
+    request.user.save(update_fields=["email"])
+
+    if old and old != data["email"]:
+        try:
+            send_mail(
+                "Your IYPT CC e-mail address was changed",
+                # nothing about the account: this mailbox may belong to someone else now
+                "The e-mail address of your IYPT CC account was changed. "
+                "If you did not do this, please contact office@iypt.org.",
+                settings.EMAIL_FROM,
+                [old],
+            )
+        except Exception:
+            # the change is saved; the old address may be dead or malformed
+            logging.getLogger(__name__).warning(
+                "could not send the e-mail change notice of user %s",
+                request.user.pk,
+            )
+
+    messages.success(request, "Your e-mail address is now %s." % data["email"])
+    return redirect("account:profile")
 
 
 @method_decorator(login_required, name="dispatch")

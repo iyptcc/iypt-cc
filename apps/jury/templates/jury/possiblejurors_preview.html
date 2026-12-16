@@ -16,7 +16,7 @@
                         <div class="col-md-12">
                             <div class="box box-primary">
                                 <div class="box-header with-border">
-                                    <h3 class="box-title">Set role for ({{ persons|length }}) <input class="btn btn-success" type="submit" value="{% trans 'Apply' %}">
+                                    <h3 class="box-title">{% if action == "_import" %}Import from tournament{% else %}Set role for{% endif %} ({{ persons|length }}) <input class="btn btn-success" type="submit" value="{% trans 'Apply' %}">
                                     </h3>
                                     {% for field in form %}
                                         {{ field.as_hidden }}
@@ -25,6 +25,7 @@
                                     <input type="hidden" name="{{ stage_field }}" value="2" />
                                     <input type="hidden" name="{{ hash_field }}" value="{{ hash_value }}" />
                                     <input type="hidden" name="action" value="{{ action }}" />
+                                    {% if plan %}<input type="hidden" name="plan" value="{{ plan }}" />{% endif %}
                             </div>
                                 <div class="box-body no-padding table-responsive">
                                     <table class="table table-striped">
@@ -38,7 +39,7 @@
                                             </tr>
                                             {% for person in persons %}
                                             <tr {% if not person.attending %}class="bg-danger"{% endif %}>
-                                                <td>{{ person.obj.person.user.first_name }} {{ person.obj.person.user.last_name }}</td>
+                                                <td>{{ person.obj.person.user.first_name }} {{ person.obj.person.user.last_name }}{% if person.approves_application %} <span class="label label-warning">pending application, will be approved</span>{% endif %}</td>
                                                 <td>{% if person.experience == 1 %}<i class="fa fa-arrow-up"></i>{% endif %}
                                                     {% if person.experience == 0 %}<i class="fa fa-arrow-right"></i>{% endif %}
                                                     {% if person.experience == -1 %}<i class="fa fa-arrow-down"></i>{% endif %}

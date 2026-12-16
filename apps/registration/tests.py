@@ -1,9 +1,11 @@
 from datetime import timedelta
 
+from django.contrib.auth.models import User
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 
-from apps.account.models import ParticipationRole
+from apps.account.models import ActiveUser, ParticipationRole
 from apps.registration.validators import role_open
 from apps.tournament.models import Tournament
 
@@ -50,3 +52,27 @@ class RoleOpenTests(TestCase):
         )
         self.assertFalse(role_open(self.trn, ParticipationRole.TEAM_MANAGER))
 
+
+class ApplyPossibleJurorPageTests(TestCase):
+
+    def page(self, ask_experience):
+        trn = Tournament.objects.create(
+            name="Test Cup",
+            slug="test-cup-%s" % ask_experience,
+            registration_open=timezone.now() - timedelta(days=1),
+            registration_close=timezone.now() + timedelta(days=1),
+            possiblejuror_ask_experience=ask_experience,
+        )
+        user = User.objects.create(username="anna-%s" % ask_experience)
+        ActiveUser.objects.create(user=user)
+        self.client.force_login(user)
+        return self.client.get(
+            reverse("registration:apply_possiblejuror", args=[trn.slug])
+        )
+
+    def test_page_names_the_tournament(self):
+        self.assertContains(self.page(True), "Apply for Test Cup as Possible Juror")
+
+    def test_experience_text_only_when_asked(self):
+        self.assertContains(self.page(True), "Please rate your experience")
+        self.assertNotContains(self.page(False), "Please rate your experience")

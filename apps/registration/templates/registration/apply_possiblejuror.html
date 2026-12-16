@@ -12,6 +12,7 @@
                         <h3 class="box-title">Apply for {{ tournament }} as Possible Juror</h3>
                     </div>
                     {% if available %}
+                    {% if tournament.possiblejuror_ask_experience %}
                     <div class="box-body no-padding">
                         <table class="table table-striped">
                             <tr>
@@ -32,8 +33,11 @@
                             </tr>
                         </table>
                     </div>
+                    {% endif %}
                     <div class="box-footer">
+                        {% if tournament.possiblejuror_ask_experience %}
                         <p>Please rate your experience as a juror according to the table above</p>
+                        {% endif %}
                         <form method="post">
                             {% bootstrap_form form %}
                             {% csrf_token %}

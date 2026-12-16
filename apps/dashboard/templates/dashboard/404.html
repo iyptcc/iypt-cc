@@ -6,10 +6,6 @@
         {{ upform.media.css }}
     {% endblock %}
 
-{% block javascripts_head %}
-    <script src="/static/raven-js/dist/raven.min.js"></script>
-{% endblock %}
-
     {% block page_title %}Profile{% endblock %}
 
     {% block page_content %}
@@ -25,10 +21,6 @@
         <p>
             {{ exception }}
         </p>
-            {% if request.sentry.id %}
-                <p>If you need assistance, you may reference this error as
-                <strong>{{ request.sentry.id }}</strong>.</p>
-            {% endif %}
 
         </div>
       </div>

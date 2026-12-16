@@ -26,8 +26,6 @@ else:
 
 if socket.gethostname() == "larix":
     from .dev import *  # noqa: F403
-else:
-    from .production import *  # noqa: F403
 
 if "FORCE_DEBUG" in os.environ:
     DEBUG = True

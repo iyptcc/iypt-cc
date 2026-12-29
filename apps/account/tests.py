@@ -5,8 +5,12 @@ from django.core import mail, signing
 from django.test import TestCase
 from django.urls import reverse
 
-from apps.account.models import ActiveUser
+from apps.account.models import ActiveUser, Attendee
 from apps.account.views import EMAIL_CHANGE_SALT, _email_digest
+from apps.bank.models import Account, Payment
+from apps.printer import context_generator
+from apps.printer.models import DefaultTemplate, Pdf, Template
+from apps.tournament.models import Tournament
 
 
 class EmailChangeTests(TestCase):
@@ -155,3 +159,74 @@ class EmailChangeTests(TestCase):
         response = self.client.get(reverse("account:profile"))
         self.assertContains(response, 'name="_email"')
         self.assertContains(response, "old@example.org")
+
+
+class InvoiceTests(TestCase):
+
+    def setUp(self):
+        self.trn = Tournament.objects.create(name="Test Cup", slug="test-cup")
+        self.user = User.objects.create(
+            username="tina", first_name="Tina", last_name="Manager"
+        )
+        profile = ActiveUser.objects.create(user=self.user)
+        self.attendee = Attendee.objects.create(
+            active_user=profile, tournament=self.trn
+        )
+        profile.active = self.attendee
+        profile.save()
+        self.client.force_login(self.user)
+
+        organisers = Account.objects.create(
+            name="Organisers", address="IYPT\n1 Main Street"
+        )
+        self.account = Account.objects.create(
+            name="Team Austria", address="Team Austria\n2 Side Street"
+        )
+        self.account.owners.add(self.attendee)
+        Payment.objects.create(
+            sender=self.account,
+            receiver=organisers,
+            created_by=self.attendee,
+            amount=1500,
+            reference="Team fee for Austria",
+        )
+        self.url = reverse("account:invoice_account", args=[self.account.id])
+        self.account_page = reverse("account:list_account", args=[self.account.id])
+
+    def add_invoice_template(self):
+        template = Template.objects.create(
+            tournament=self.trn, name="Invoice", type=Template.INVOICE
+        )
+        DefaultTemplate.objects.create(
+            tournament=self.trn, template=template, type=Template.INVOICE
+        )
+        return template
+
+    def test_invoice_is_addressed_to_the_receiving_account(self):
+        context = context_generator.invoice(self.account, self.attendee)
+        self.assertEqual(context["receiver_address"], "IYPT\n1 Main Street")
+        self.assertEqual(context["sender_address"], "Team Austria\n2 Side Street")
+        self.assertEqual(context["total"], 1500)
+        self.assertEqual(context["payments"][0]["reference"], "Team fee for Austria")
+
+    def test_generating_an_invoice_starts_the_pdf(self):
+        template = self.add_invoice_template()
+        with mock.patch("apps.account.views.render_to_pdf") as render:
+            render.delay.return_value.id = "task-1"
+            response = self.client.get(self.url)
+        self.assertRedirects(response, self.account_page, fetch_redirect_response=False)
+        pdf = Pdf.objects.get(invoice_account=self.account)
+        self.assertEqual(pdf.task_id, "task-1")
+        self.assertEqual(render.delay.call_args.args, (template.id, pdf.id))
+        self.assertEqual(
+            render.delay.call_args.kwargs["context"]["receiver_address"],
+            "IYPT\n1 Main Street",
+        )
+
+    def test_missing_invoice_template_is_explained(self):
+        with mock.patch("apps.account.views.render_to_pdf") as render:
+            response = self.client.get(self.url, follow=True)
+        self.assertRedirects(response, self.account_page)
+        self.assertContains(response, "no invoice template yet")
+        render.delay.assert_not_called()
+        self.assertFalse(Pdf.objects.exists())

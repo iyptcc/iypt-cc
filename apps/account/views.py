@@ -552,6 +552,15 @@ def geninvoice(request, a_id):
                 owners__isnull=False,
             )
 
+            template = trn.default_templates.filter(type=Template.INVOICE).first()
+            if template is None:
+                messages.error(
+                    request,
+                    "The invoice cannot be generated, because this tournament has "
+                    "no invoice template yet. Please contact the organisers.",
+                )
+                return redirect("account:list_account", account=acc.id)
+
             context = context_generator.invoice(acc, request.user.profile.active)
 
             fileprefix = "invoice-account-%d-v" % (acc.id)
@@ -564,7 +573,7 @@ def geninvoice(request, a_id):
             pdf.save()
 
             res = render_to_pdf.delay(
-                trn.default_templates.get(type=Template.INVOICE).id,
+                template.id,
                 pdf.id,
                 context=context,
             )

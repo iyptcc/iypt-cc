@@ -577,5 +577,5 @@ def invoice(account, attendee):
         "requester": attendee.full_name,
     }
     if len(payments) > 0:
-        context["receiver_address"] = payments[0].reference.address
+        context["receiver_address"] = payments[0].receiver.address
     return context

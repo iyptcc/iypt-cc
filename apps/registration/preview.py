@@ -1,6 +1,5 @@
 import os
 import zipfile
-from datetime import timedelta
 from functools import partial
 
 from django import forms
@@ -22,8 +21,8 @@ from formtools.preview import FormPreview
 from formtools.wizard.views import SessionWizardView, WizardView
 
 from apps.account.models import Attendee, ParticipationRole
-from apps.bank.models import Account, Payment
-from apps.bank.utils import expected_fees
+from apps.bank.models import Account
+from apps.bank.utils import expected_fees, invoiced_payment, request_fees
 from apps.dashboard.forms import ModelDeleteListField
 from apps.dashboard.preview import ListPreview
 from apps.jury.models import Juror, PossibleJuror
@@ -704,31 +703,18 @@ class PayFeePreview(TeamMgntPermMixin, FormPreview):
                 label="%s : %.2f €" % (fee["name"], fee["amount"]),
             )
 
-            ep = None
-            if fee["type"] == Payment.TEAM:
-                ep = Payment.objects.filter(
-                    sender__in=accounts, ref_type=fee["type"], ref_team=team
-                ).first()
-            elif fee["type"] == Payment.ROLE:
-                ep = Payment.objects.filter(
-                    sender__in=accounts,
-                    ref_type=fee["type"],
-                    ref_role=fee["role"],
-                    ref_attendee=fee["attendee"],
-                ).first()
-            elif fee["type"] == Payment.PROPERTY:
-                ep = Payment.objects.filter(
-                    sender__in=accounts,
-                    ref_type=fee["type"],
-                    ref_property=fee["property"],
-                    ref_attendee=fee["attendee"],
-                ).first()
+            ep = invoiced_payment(fee, team)
             if ep:
-                chk.help_text = "already invoiced to account %d %s" % (
-                    ep.sender.id,
-                    ep.sender,
-                )
+                if accounts.filter(id=ep.sender_id).exists():
+                    chk.help_text = "already invoiced to account %d %s" % (
+                        ep.sender.id,
+                        ep.sender,
+                    )
+                else:
+                    chk.help_text = "already invoiced to another account"
                 chk.initial = False
+                # a disabled field ignores what is posted and stays unselected
+                chk.disabled = True
 
             fields[
                 "fee_%s_%d_%d_%d"
@@ -780,16 +766,9 @@ class PayFeePreview(TeamMgntPermMixin, FormPreview):
             )
             return redirect("account:accounts")
 
-        if "account" in cleaned_data and cleaned_data["account"] is not None:
-            account = cleaned_data["account"]
-        else:
-            account = Account.objects.create(
-                team=self.team, name=cleaned_data["new_account"]
-            )
-            account.owners.add(*self.team.get_managers())
-
-        fees = expected_fees(self.team)
-        for fee in fees:
+        fees = [
+            fee
+            for fee in expected_fees(self.team)
             if cleaned_data[
                 "fee_%s_%d_%d_%d"
                 % (
@@ -798,35 +777,36 @@ class PayFeePreview(TeamMgntPermMixin, FormPreview):
                     fee.get("role", self.MinusZero()).id,
                     fee.get("property", self.MinusZero()).id,
                 )
-            ]:
+            ]
+        ]
+        if not fees:
+            # also reached when the last step is sent again: nothing is left to invoice
+            messages.add_message(
+                request, messages.WARNING, "No fee was selected, nothing was invoiced"
+            )
+            return redirect("account:accounts")
 
-                duedate = self.team.tournament.bank_default_due
-                if (
-                    duedate < timezone.now()
-                    and self.team.tournament.bank_default_contingency_days is not None
-                ):
-                    duedate = timezone.now() + timedelta(
-                        days=self.team.tournament.bank_default_contingency_days
-                    )
+        if "account" in cleaned_data and cleaned_data["account"] is not None:
+            account = cleaned_data["account"]
+        else:
+            account = Account.objects.create(
+                team=self.team, name=cleaned_data["new_account"]
+            )
+            account.owners.add(*self.team.get_managers())
 
-                py = Payment.objects.create(
-                    sender=account,
-                    created_by=request.user.profile.active,
-                    amount=fee["amount"],
-                    reference=fee["name"],
-                    ref_type=fee["type"],
-                    receiver=self.team.tournament.bank_default_account,
-                    due_at=duedate,
-                )
-                if fee["type"] == Payment.TEAM:
-                    py.ref_team = self.team
-                elif fee["type"] == Payment.ROLE:
-                    py.ref_role = fee["role"]
-                    py.ref_attendee = fee["attendee"]
-                elif fee["type"] == Payment.PROPERTY:
-                    py.ref_property = fee["property"]
-                    py.ref_attendee = fee["attendee"]
-                py.save()
+        created, skipped = request_fees(
+            self.team,
+            fees,
+            sender=account,
+            receiver=self.team.tournament.bank_default_account,
+            created_by=request.user.profile.active,
+        )
+        for fee in skipped:
+            messages.add_message(
+                request,
+                messages.WARNING,
+                "%s is already invoiced and was not added again" % fee["name"],
+            )
 
         return redirect("account:accounts")
 

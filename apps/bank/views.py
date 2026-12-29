@@ -1,6 +1,5 @@
-from datetime import timedelta
-
 from django import forms
+from django.contrib import messages
 from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import (
@@ -28,7 +27,13 @@ from .forms import (
     TeamFeeForm,
 )
 from .models import Account, Payment, PropertyFee
-from .utils import expected_fees, expected_person_fees, get_subpayments
+from .utils import (
+    expected_fees,
+    expected_person_fees,
+    get_subpayments,
+    invoiced_payment,
+    request_fees,
+)
 
 # Create your views here.
 
@@ -417,31 +422,15 @@ class TeamFeePartsRequestView(View):
                 label="%s : %.2f €" % (fee["name"], fee["amount"]),
             )
 
-            ep = None
-            if fee["type"] == Payment.TEAM:
-                ep = Payment.objects.filter(
-                    sender__in=accounts, ref_type=fee["type"], ref_team=team
-                ).first()
-            elif fee["type"] == Payment.ROLE:
-                ep = Payment.objects.filter(
-                    sender__in=accounts,
-                    ref_type=fee["type"],
-                    ref_role=fee["role"],
-                    ref_attendee=fee["attendee"],
-                ).first()
-            elif fee["type"] == Payment.PROPERTY:
-                ep = Payment.objects.filter(
-                    sender__in=accounts,
-                    ref_type=fee["type"],
-                    ref_property=fee["property"],
-                    ref_attendee=fee["attendee"],
-                ).first()
+            ep = invoiced_payment(fee, team)
             if ep:
                 chk.help_text = "already invoiced to account %d %s" % (
                     ep.sender.id,
                     ep.sender,
                 )
                 chk.initial = False
+                # a disabled field ignores what is posted and stays unselected
+                chk.disabled = True
 
             fields[
                 "fee_%s_%d_%d_%d"
@@ -470,7 +459,9 @@ class TeamFeePartsRequestView(View):
         form = self.make_form(team)
         inst = form["form"](request.POST)
         if inst.is_valid():
-            for fee in form["fees"]:
+            fees = [
+                fee
+                for fee in form["fees"]
                 if inst.cleaned_data[
                     "fee_%s_%d_%d_%d"
                     % (
@@ -479,34 +470,27 @@ class TeamFeePartsRequestView(View):
                         fee.get("role", self.MinusZero()).id,
                         fee.get("property", self.MinusZero()).id,
                     )
-                ]:
-
-                    duedate = team.tournament.bank_default_due
-                    if (
-                        duedate < timezone.now()
-                        and team.tournament.bank_default_contingency_days is not None
-                    ):
-                        duedate = timezone.now() + timedelta(
-                            days=team.tournament.bank_default_contingency_days
-                        )
-                    py = Payment.objects.create(
-                        sender=inst.cleaned_data["sender"],
-                        created_by=request.user.profile.active,
-                        amount=fee["amount"],
-                        reference=fee["name"],
-                        ref_type=fee["type"],
-                        receiver=inst.cleaned_data["receiver"],
-                        due_at=duedate,
-                    )
-                    if fee["type"] == Payment.TEAM:
-                        py.ref_team = team
-                    elif fee["type"] == Payment.ROLE:
-                        py.ref_role = fee["role"]
-                        py.ref_attendee = fee["attendee"]
-                    elif fee["type"] == Payment.PROPERTY:
-                        py.ref_property = fee["property"]
-                        py.ref_attendee = fee["attendee"]
-                    py.save()
+                ]
+            ]
+            created, skipped = request_fees(
+                team,
+                fees,
+                sender=inst.cleaned_data["sender"],
+                receiver=inst.cleaned_data["receiver"],
+                created_by=request.user.profile.active,
+            )
+            for py in created:
+                messages.add_message(
+                    request, messages.SUCCESS, "Invoiced %s" % py.reference
+                )
+            for fee in skipped:
+                messages.add_message(
+                    request,
+                    messages.WARNING,
+                    "%s is already invoiced and was not added again" % fee["name"],
+                )
+            # show the form again as it is now, with the invoiced fees locked
+            return redirect("bank:payment_team_request", team_id=team.id)
         return render(request, "bank/payment_form.html", context={"form": inst})
 
 

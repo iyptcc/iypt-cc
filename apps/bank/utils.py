@@ -1,5 +1,10 @@
+from datetime import timedelta
+
+from django.db import transaction
+from django.utils import timezone
+
 from apps.registration.models import AttendeePropertyValue
-from apps.team.models import TeamRole
+from apps.team.models import Team, TeamRole
 
 from .models import Payment, PropertyFee
 
@@ -90,6 +95,76 @@ def expected_fees(team):
                 )
 
     return fees
+
+
+def invoiced_payment(fee, team):
+    """The payment request that already bills this fee, or None.
+
+    A fee is one entry of expected_fees(team). Requests on any account count,
+    so that a fee is not invoiced once per account. Aborted requests do not
+    count, so that a fee can be invoiced again after its request was aborted.
+    """
+    payments = Payment.objects.filter(ref_type=fee["type"], aborted_at__isnull=True)
+    if fee["type"] == Payment.TEAM:
+        payments = payments.filter(ref_team=team)
+    elif fee["type"] == Payment.ROLE:
+        payments = payments.filter(ref_role=fee["role"], ref_attendee=fee["attendee"])
+    elif fee["type"] == Payment.PROPERTY:
+        payments = payments.filter(
+            ref_property=fee["property"], ref_attendee=fee["attendee"]
+        )
+    else:
+        return None
+    return payments.order_by("id").first()
+
+
+def request_fees(team, fees, sender, receiver, created_by):
+    """Create a payment request for every fee that is not invoiced yet.
+
+    Returns the created payments and the fees that were left out because they
+    are already invoiced. The team is locked meanwhile, so that two requests
+    sent at the same time (double click, two managers) cannot both invoice
+    the same fee.
+    """
+    created = []
+    skipped = []
+    with transaction.atomic():
+        Team.objects.select_for_update().get(pk=team.pk)
+        for fee in fees:
+            if invoiced_payment(fee, team):
+                skipped.append(fee)
+                continue
+
+            duedate = team.tournament.bank_default_due
+            if (
+                duedate < timezone.now()
+                and team.tournament.bank_default_contingency_days is not None
+            ):
+                duedate = timezone.now() + timedelta(
+                    days=team.tournament.bank_default_contingency_days
+                )
+
+            py = Payment(
+                sender=sender,
+                created_by=created_by,
+                amount=fee["amount"],
+                reference=fee["name"],
+                ref_type=fee["type"],
+                receiver=receiver,
+                due_at=duedate,
+            )
+            if fee["type"] == Payment.TEAM:
+                py.ref_team = team
+            elif fee["type"] == Payment.ROLE:
+                py.ref_role = fee["role"]
+                py.ref_attendee = fee["attendee"]
+            elif fee["type"] == Payment.PROPERTY:
+                py.ref_property = fee["property"]
+                py.ref_attendee = fee["attendee"]
+            py.save()
+            created.append(py)
+
+    return created, skipped
 
 
 def expected_person_fees(attendee):

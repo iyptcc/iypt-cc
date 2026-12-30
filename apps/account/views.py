@@ -20,6 +20,7 @@ from unidecode import unidecode
 
 from apps.bank.models import Account, Payment
 from apps.bank.utils import get_subpayments
+from apps.dashboard.download import InlineDownloadView
 from apps.jury.models import Juror, JurorSession
 from apps.plan.utils import _normal_capitalisation
 from apps.printer import context_generator
@@ -357,13 +358,12 @@ def confirm_email(request, token):
 
 
 @method_decorator(login_required, name="dispatch")
-class AvatarView(ObjectDownloadView):
-    attachment = False
+class AvatarView(InlineDownloadView):
+    file_field = "avatar"
 
     def get_object(self, queryset=None):
         try:
-            obj = self.request.user.profile.avatar
-            return obj
+            return self.request.user.profile
         except AttributeError:
             raise Http404("Avatar does not exist")
 

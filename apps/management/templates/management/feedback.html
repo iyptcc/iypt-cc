@@ -39,7 +39,9 @@
                             <p>{{ fb.browser }}</p>
                             <p>User: {{ fb.user }}</p>
                             <p>email: {{ fb.email }}</p>
-                            <img src="{% url "management:screenshot" fb.id %}" width="100%" />
+                            {% if fb.screenshot %}
+                                <img src="{% url "management:screenshot" fb.id %}" width="100%" alt="Feedback screenshot" />
+                            {% endif %}
                         </div>
                     </div>
                 </div>

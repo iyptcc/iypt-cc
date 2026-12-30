@@ -40,10 +40,8 @@ def handler500(request, *args, **kwargs):
     return TemplateResponse(request, template_name, context, status=500)
 
 
-def handler404(request, *args, **kwargs):
-    context = {"request": request, "exception": kwargs.get("exception")}
-    template_name = "dashboard/404.html"  # You need to create a 500.html template.
-    return TemplateResponse(request, template_name, context, status=404)
+def handler404(request, exception):
+    return TemplateResponse(request, "dashboard/404.html", status=404)
 
 
 urlpatterns = [
@@ -74,7 +72,7 @@ urlpatterns = [
     ),
     re_path(r"^favicon\.ico$", favicon_view),
     re_path(r"^robots\.txt$", robots_view),
-    re_path(r"^feedback/", include("tellme.urls")),
+    path("feedback/", include("apps.dashboard.feedback")),
     re_path(r"^hijack/", include("hijack.urls", namespace="hijack")),
     re_path(r"^api/", include(router.urls)),
     path("captcha/", include("captcha.urls")),

@@ -29,9 +29,9 @@ test:
   image: $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_NAME
   script:
     - cd /data/django
-    #- uv venv
+    - runuser -u daphne -- .venv/bin/python3 deploy/check_daphne.py
     - uv sync --extra server --extra dev --extra test
-    - .venv/bin/python3 -m coverage run --omit "/usr/*","src/*","env/*","*/migrations/*" manage.py test apps.dashboard.tournament_tests --verbosity=2
+    - .venv/bin/python3 -m coverage run --omit "/usr/*","src/*","env/*","*/migrations/*" manage.py test apps.about apps.dashboard.tournament_tests apps.dashboard.test_security apps.dashboard.test_feedback apps.registration.tests.DownloadTests --verbosity=2
     - .venv/bin/python3 -m coverage report -m | tee coverage.log
     - grep "^TOTAL" coverage.log | awk '{print "covered " $4;}'
 

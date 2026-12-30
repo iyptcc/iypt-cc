@@ -22,6 +22,7 @@ from django_downloadview import ObjectDownloadView
 from apps.account.models import Attendee, ParticipationRole
 from apps.bank.utils import expected_fees
 from apps.dashboard.delete import ConfirmedDeleteView
+from apps.dashboard.download import InlineDownloadView
 from apps.jury.models import Juror, PossibleJuror
 from apps.team.models import Team, TeamMember, TeamRole
 from apps.tournament.models import Origin, Tournament
@@ -410,54 +411,60 @@ class DataOverview(View):
 
 
 @method_decorator(login_required, name="dispatch")
-class FilePropertyView(ObjectDownloadView):
-    attachment = False
+class FilePropertyView(InlineDownloadView):
 
     def get_object(self, queryset=None):
+        profile = getattr(self.request.user, "profile", None)
+        if not profile:
+            raise Http404
         if self.kwargs["typ"] == "a":
+            if not profile.active_id:
+                raise Http404
             try:
-                if int(self.kwargs["user"]) != self.request.user.profile.active.id:
+                if int(self.kwargs["user"]) != profile.active_id:
                     teams = Team.objects.filter(
                         members__id=self.kwargs["user"],
-                        tournament=self.request.user.profile.tournament,
+                        tournament=profile.tournament,
                     )
-                    amgr = False
-                    for team in teams:
-                        if team.teammember_set.filter(
-                            manager=True,
-                            attendee__active_user=self.request.user.profile,
-                        ).exists():
-                            amgr = True
-                    if self.request.user.has_perm("registration.manage_all_teams"):
-                        pass
-                    elif not amgr:
-                        raise PermissionError()
+                    if (
+                        not self.request.user.has_perm("registration.manage_all_teams")
+                        and not teams.filter(
+                            teammember__manager=True,
+                            teammember__attendee__active_user=profile,
+                        ).exists()
+                    ):
+                        raise Http404
 
                 obj = AttendeePropertyValue.objects.get(
-                    attendee_id=int(self.kwargs["user"]), id=self.kwargs["id"]
+                    attendee_id=int(self.kwargs["user"]),
+                    attendee__tournament=profile.tournament,
+                    id=self.kwargs["id"],
                 )
-                file = getattr(obj, obj.field_name[obj.property.type])
-                return file
-            except Exception as e:
-                print(e)
-                raise AttendeePropertyValue.DoesNotExist("Image does not exist")
-        elif self.kwargs["typ"] == "u":
+            except (
+                AttendeePropertyValue.DoesNotExist,
+                ValueError,
+                OverflowError,
+            ):
+                raise Http404 from None
+        else:
             try:
                 obj = UserPropertyValue.objects.get(
                     user_id=int(self.kwargs["user"]), id=self.kwargs["id"]
                 )
-                if int(self.kwargs["user"]) != self.request.user.profile.id:
+                if int(self.kwargs["user"]) != profile.id:
+                    if not profile.active_id:
+                        raise Http404
                     # applied as possible juror or is possible juror
                     try:
                         pJ = PossibleJuror.objects.get(
                             person_id=int(self.kwargs["user"]),
-                            tournament=self.request.user.profile.tournament,
+                            tournament=profile.tournament,
                             # approved_by__isnull=True,
                         )
 
                         Jrequired = AttendeeProperty.user_objects.get(
                             user_property=obj.property,
-                            tournament=self.request.user.profile.tournament,
+                            tournament=profile.tournament,
                             apply_required__type=ParticipationRole.JUROR,
                         )
 
@@ -469,7 +476,7 @@ class FilePropertyView(ObjectDownloadView):
                     try:
                         rapp = Application.objects.filter(
                             applicant_id=int(self.kwargs["user"]),
-                            tournament=self.request.user.profile.tournament,
+                            tournament=profile.tournament,
                             origin__isnull=True,
                             team__isnull=True,
                         )
@@ -478,7 +485,7 @@ class FilePropertyView(ObjectDownloadView):
                         for r in rapp:
                             if AttendeeProperty.user_objects.filter(
                                 user_property=obj.property,
-                                tournament=self.request.user.profile.tournament,
+                                tournament=profile.tournament,
                                 apply_required=r.participation_role,
                             ).exists():
                                 Rrequired = True
@@ -492,7 +499,7 @@ class FilePropertyView(ObjectDownloadView):
                     try:
                         tapp = Application.objects.filter(
                             applicant_id=int(self.kwargs["user"]),
-                            tournament=self.request.user.profile.tournament,
+                            tournament=profile.tournament,
                             origin__isnull=False,
                         )
 
@@ -500,7 +507,7 @@ class FilePropertyView(ObjectDownloadView):
                         for r in tapp:
                             if AttendeeProperty.user_objects.filter(
                                 user_property=obj.property,
-                                tournament=self.request.user.profile.tournament,
+                                tournament=profile.tournament,
                                 apply_required=r.participation_role,
                             ).exists():
                                 Trequired = True
@@ -514,8 +521,8 @@ class FilePropertyView(ObjectDownloadView):
                     try:
                         mapp = Application.objects.filter(
                             applicant_id=int(self.kwargs["user"]),
-                            tournament=self.request.user.profile.tournament,
-                            team__teammember__in=self.request.user.profile.active.teammember_set.filter(
+                            tournament=profile.tournament,
+                            team__teammember__in=profile.active.teammember_set.filter(
                                 manager=True
                             ),
                         )
@@ -524,7 +531,7 @@ class FilePropertyView(ObjectDownloadView):
                         for r in mapp:
                             if AttendeeProperty.user_objects.filter(
                                 user_property=obj.property,
-                                tournament=self.request.user.profile.tournament,
+                                tournament=profile.tournament,
                                 apply_required=r.participation_role,
                             ).exists():
                                 Mrequired = True
@@ -559,24 +566,24 @@ class FilePropertyView(ObjectDownloadView):
                     ):
                         pass
                     else:
-                        raise PermissionError()
-                file = getattr(obj, obj.field_name[obj.property.type])
-                return file
-            except Exception as e:
-                print(e)
-                raise AttendeePropertyValue.DoesNotExist("Image does not exist")
+                        raise Http404
+            except (
+                UserPropertyValue.DoesNotExist,
+                ValueError,
+                OverflowError,
+            ):
+                raise Http404 from None
+
+        if obj.property.type not in (obj.property.IMAGE, obj.property.PDF):
+            raise Http404
+        self.file_field = obj.field_name[obj.property.type]
+        return obj
 
 
-class TournamentLogo(ObjectDownloadView):
-    attachment = False
-
-    def get_object(self, queryset=None):
-        try:
-            obj = Tournament.objects.get(slug=self.kwargs["t_slug"]).logo
-            return obj
-        except Exception as e:
-            print(e)
-            raise Tournament.DoesNotExist("Logo does not exist")
+class TournamentLogo(InlineDownloadView):
+    model = Tournament
+    slug_url_kwarg = "t_slug"
+    file_field = "logo"
 
 
 @method_decorator(login_required, name="dispatch")

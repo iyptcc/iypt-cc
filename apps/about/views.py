@@ -1,12 +1,12 @@
-import codecs
-import os
+from pathlib import Path
 
 import markdown
+from django.http import Http404
 from django.shortcuts import render
 from django.utils.html import mark_safe
 from markdown.extensions.tables import TableExtension
 
-# Create your views here.
+PAGES = Path(__file__).resolve().parent / "pages"
 
 
 def info(request):
@@ -17,23 +17,16 @@ def tos(request):
     return render(request, "about/tos.html")
 
 
-def help(request):
+def help(request, page="index"):
+    try:
+        path = (PAGES / f"{page}.md").resolve(strict=True)
+    except OSError:
+        raise Http404 from None
+    if path.parent != PAGES or path.suffix != ".md" or not path.is_file():
+        raise Http404
 
-    path = os.path.join(os.path.dirname(__file__), "pages", "index.md")
-
-    if request.path[:7] == "/about/":
-        dir = request.path[7:]
-
-        unsafe_path = os.path.join(os.path.dirname(__file__), "pages", dir)
-
-        if unsafe_path.startswith(os.path.join(os.path.dirname(__file__), "pages")):
-            safe_path = unsafe_path
-            if os.path.isfile(safe_path):
-                path = safe_path
-
-    input_file = codecs.open(path, mode="r", encoding="utf-8")
-    text = input_file.read()
-
+    # Only the bundled help documents are trusted to contain HTML.
+    text = path.read_text(encoding="utf-8")
     html = markdown.markdown(text, extensions=[TableExtension()])
 
     return render(request, "about/help.html", context={"file": mark_safe(html)})

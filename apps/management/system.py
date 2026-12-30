@@ -159,9 +159,9 @@ def get_environ():
     envvars = os.environ.keys()
     envvars = sorted(envvars)
     data = []
-    censor_end = ["_PASS", "_PASSWORD", "_KEY"]
+    censor_end = ("_PASS", "_PASSWORD", "_KEY", "_TOKEN", "_DSN")
     for envvar in envvars:
-        if any([envvar.endswith(e) for e in censor_end]):
+        if envvar.endswith(censor_end):
             data += [(envvar, html.escape("****sensitive***"))]
         else:
             data += [(envvar, html.escape(str(os.environ[envvar])))]

@@ -14,12 +14,12 @@ from django.urls import reverse_lazy
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.generic import CreateView, ListView, UpdateView
-from django_downloadview import ObjectDownloadView
 from mattermostdriver import Driver
 from tellme.models import Feedback
 
 from apps.account.models import ActiveUser, ParticipationRole
 from apps.dashboard.delete import ConfirmedDeleteView
+from apps.dashboard.download import InlineDownloadView
 from apps.feedback.models import ChairFeedbackCriterion, FeedbackGrade
 from apps.jury.models import JurorRole
 from apps.plan.models import FightRole
@@ -454,16 +454,10 @@ class FeedbackView(ListView):
         return Feedback.objects.all().order_by("-created")
 
 
-class ScreenshotView(ObjectDownloadView):
-
-    attachment = False
-
-    def get_object(self, queryset=None):
-        try:
-            obj = Feedback.objects.get(id=self.kwargs["id"]).screenshot
-            return obj
-        except:
-            raise Feedback.DoesNotExist("Screenshot does not exist")
+class ScreenshotView(InlineDownloadView):
+    model = Feedback
+    pk_url_kwarg = "id"
+    file_field = "screenshot"
 
 
 class FeedbackDeleteView(ConfirmedDeleteView):

@@ -14,6 +14,7 @@ import json
 import os
 import sys
 
+from django.conf import global_settings
 from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: os.path.join(BASE_DIR, ...)
@@ -42,6 +43,13 @@ else:
 # SECURITY WARNING: don't run with debug turned on in production!
 
 DEV = False
+
+if "IN_DOCKER" in os.environ and "DEV_DOCKER" not in os.environ:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "3600"))
+    # The TLS proxy must overwrite this header and be the only public entry point.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 
 ALLOWED_HOSTS = json.loads(
@@ -103,6 +111,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "cc.middleware.content_security_policy",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -145,9 +154,12 @@ STATIC_ROOT = os.path.join(BASE_DIR, "static")
 
 MEDIA_ROOT = os.path.join(os.path.dirname(BASE_DIR), "glue-media")
 
-DBBACKUP_STORAGE = "django.core.files.storage.FileSystemStorage"
-DBBACKUP_STORAGE_OPTIONS = {
-    "location": os.path.join(os.path.dirname(BASE_DIR), "dbbackup")
+STORAGES = {
+    **global_settings.STORAGES,
+    "dbbackup": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+        "OPTIONS": {"location": os.path.join(os.path.dirname(BASE_DIR), "dbbackup")},
+    },
 }
 
 SELECT2_CSS = "/static/select2/dist/css/select2.css"

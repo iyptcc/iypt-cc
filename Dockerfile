@@ -14,19 +14,14 @@ RUN locale-gen en_US.UTF-8
 RUN mkdir -p /data/django
 WORKDIR /data/django
 
-# RUN python3 -m pip install --upgrade pip
-
-ARG CI_COMMIT_SHORT_SHA
-RUN echo $CI_COMMIT_SHORT_SHA
-
-RUN mkdir -p /data/django-git
-RUN echo $CI_COMMIT_SHORT_SHA > /data/django-git/HEAD
-
-# Prepare
-COPY . /data/django/
-RUN mkdir -p cc/static/admin
-
-RUN uv venv
+# The Daphne service must be able to run Python without access to /root.
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv/python
+RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin daphne
+COPY pyproject.toml README.md /data/django/
 RUN uv sync --extra server
 
+ARG CI_COMMIT_SHORT_SHA
+RUN mkdir -p /data/django-git && echo "$CI_COMMIT_SHORT_SHA" > /data/django-git/HEAD
+COPY . /data/django/
+RUN mkdir -p cc/static/admin
 RUN .venv/bin/python3 manage.py collectstatic --noinput

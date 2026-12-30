@@ -45,6 +45,12 @@ jobs:
         run: |
           gunzip -c app-test.tar.gz | docker load
 
+      - name: Start Daphne as the socket service user
+        run: |
+          docker run --rm --network none --user daphne --cap-drop ALL \
+            --security-opt no-new-privileges:true app-test:${{ github.sha }} \
+            .venv/bin/python3 deploy/check_daphne.py
+
       - name: Run tests
         run: |
           docker run --rm app-test:${{ github.sha }} bash -c '
@@ -54,7 +60,7 @@ jobs:
 
             .venv/bin/python3 -m coverage run \
               --omit "/usr/*","src/*","env/*","*/migrations/*" \
-              manage.py test apps.dashboard.tournament_tests apps.dashboard.test_errormail apps.result apps.jury apps.account apps.registration --verbosity=2
+              manage.py test apps.about apps.dashboard.tournament_tests apps.dashboard.test_errormail apps.dashboard.test_security apps.dashboard.test_feedback apps.result apps.jury apps.account apps.registration --verbosity=2
 
             .venv/bin/python3 -m coverage report -m | tee coverage.log
             grep "^TOTAL" coverage.log | awk "{print \"covered \" \$4;}"
@@ -70,9 +76,9 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
-          submodules: recursive
+          name: app-test-image
 
       - name: Login to GHCR
         uses: docker/login-action@v3
@@ -81,11 +87,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push production image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ghcr.io/${{ github.repository }}:latest
-          build-args: |
-            CI_COMMIT_SHORT_SHA=${{ github.sha }}
+      - name: Publish the image that passed the tests
+        run: |
+          gunzip -c app-test.tar.gz | docker load
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:latest"
+          docker tag "app-test:$GITHUB_SHA" "$image"
+          docker push "$image"

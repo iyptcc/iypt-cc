@@ -1,0 +1,7 @@
+# Merge with the CC deployment's docker-compose.yml. Give UID 10001 read
+# access to its mounted settings files before recreating the socket service.
+services:
+  socket:
+    user: daphne
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

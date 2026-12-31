@@ -1,15 +1,18 @@
 import json
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import patch, MagicMock
 
 from django.contrib.auth.models import AnonymousUser
 from django.template import Context, Template
 from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.urls import reverse
 
+from apps.plan.models import Event
 from apps.result.rounding import ScoreDisplay, round_half_up
 from apps.result.templatetags.rounding import halfup
 from apps.result.utils import _fightresult, _ranking
-from apps.tournament.models import Tournament
+from apps.tournament.models import Origin, Tournament
 
 
 def make_round(publish_ranking, fights, unrounded_tsp=False):
@@ -384,3 +387,40 @@ class ScoreDisplaySlugTests(TestCase):
 
     def test_unknown_slug_is_legacy(self):
         self.assertEqual(ScoreDisplay(request=self.request_for("nope")).score, 1)
+
+
+class TeamsTimezoneTests(TestCase):
+    def test_legacy_and_missing_timezones_on_the_same_page(self):
+        tournament = Tournament.objects.create(
+            name="Open", slug="open", results_access=Tournament.RESULTS_PUBLIC
+        )
+        Event.objects.create(
+            tournament=tournament,
+            name="Opening",
+            public=True,
+            time_start=datetime(2026, 7, 1, 12, tzinfo=UTC),
+            time_end=datetime(2026, 7, 1, 13, tzinfo=UTC),
+        )
+        for name, zone in [
+            ("Canada", "Canada/Eastern"),
+            ("India", "Asia/Calcutta"),
+            ("Missing", None),
+            ("Unspecified", ""),
+            ("Unknown", "Invalid/Zone"),
+        ]:
+            Origin.objects.create(
+                tournament=tournament,
+                name=name,
+                timezone=zone,
+                publish_participation=True,
+            )
+
+        response = self.client.get(reverse("result:teams", args=[tournament.slug]))
+
+        self.assertContains(response, "<td>Canada/Eastern</td>")
+        self.assertContains(response, "Jul 1 08:00")
+        self.assertContains(response, "<td>Asia/Calcutta</td>")
+        self.assertContains(response, "Jul 1 17:30")
+        # The UTC reference row and three teams without a usable time zone.
+        self.assertContains(response, "<td>UTC</td>", count=4)
+        self.assertContains(response, "Jul 1 12:00", count=4)

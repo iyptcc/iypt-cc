@@ -47,11 +47,12 @@
                                     {% endfor %}
                                 </tr>
                                 {% for origin in teams %}
+                                {% with zone=origin.event_timezone %}
                                 <tr>
                                     <td>{{ origin.name }}</td>
                                     <td>{{ origin|flag_image }}</td>
-                                    <td>{{ origin.timezone }}</td>
-                                {% timezone origin.timezone %}
+                                    <td>{{ zone }}</td>
+                                {% timezone zone %}
                                     {% for ev in events %}
                                         <th>{{ ev.time_start|date:'D M j H:i' }} {%  if ev.time_start|date:'G'|add:"0" < 6 %}<i class="fa fa-sun-o text-orange"></i>{% endif %}
                                             {%  if ev.time_start|date:'G'|add:"0" > 20 %}<i class="fa fa-moon-o text-blue"></i>{% endif %}<br>
@@ -61,6 +62,7 @@
                                     {% endfor %}
                                 {% endtimezone %}
                                 </tr>
+                                {% endwith %}
                                 {% empty %}
                                     <tr><td>no teams yet</td></tr>
                                 {% endfor %}

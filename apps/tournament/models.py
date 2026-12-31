@@ -1,3 +1,4 @@
+import pytz
 from django.contrib.auth.models import Group
 from django.db import models
 from django.db.models import Count, Max
@@ -240,6 +241,14 @@ class Origin(models.Model):
     publish_participation = models.BooleanField(default=False)
 
     possible_managers = models.ManyToManyField("account.ActiveUser", blank=True)
+
+    @property
+    def event_timezone(self):
+        # OriginForm offers pytz aliases that may be absent from the system zoneinfo.
+        try:
+            return pytz.timezone(self.timezone or "UTC")
+        except pytz.UnknownTimeZoneError:
+            return pytz.UTC
 
     def __str__(self):
         return "%s" % (self.name,)
